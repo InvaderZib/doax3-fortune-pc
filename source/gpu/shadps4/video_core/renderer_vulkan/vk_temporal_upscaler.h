@@ -72,7 +72,7 @@ public:
     void AdoptDoax3Scene(VideoCore::ImageId color, VideoCore::ImageId depth,
                         vk::Image source, u32 width, u32 height);
     /// port: FSR 3.1 reconstructs DOAX3's reduced SRGB scene from `color`/`depth` and the
-    /// already recorded `motion` into a full-size BGRA8 image the display copy accepts.
+    /// already recorded `motion` into a full-size RGBA8 image the display copy accepts.
     /// Null when FSR is not selected or its dispatch failed (the caller keeps native output).
     vk::Image UpscaleDoax3Scene(VideoCore::ImageId color, vk::Image color_image,
                                 vk::Image depth_image, vk::Image motion, u32 w, u32 h,
@@ -276,7 +276,7 @@ private:
     VideoCore::UniqueImage output_image;
     vk::UniqueImageView motion_view;
     vk::UniqueImageView output_view;
-    /// DOAX3: FSR 3.1's BGRA8 output, what its display copy consumes (created on demand).
+    /// DOAX3: FSR 3.1's RGBA8 output, what its display copy consumes (created on demand).
     VideoCore::UniqueImage doax3_fsr_image;
     u32 doax3_fsr_width = 0, doax3_fsr_height = 0;
     /// DOAX3 has no OnFrameStart: these detect user changes (retry FSR, reset history) and

@@ -400,10 +400,11 @@ vk::Image TemporalUpscaler::UpscaleDoax3Scene(VideoCore::ImageId color, vk::Imag
     if (!doax3_fsr_image || doax3_fsr_width != ow || doax3_fsr_height != oh) {
         scheduler.Finish();
         doax3_fsr_image = VideoCore::UniqueImage(device, allocator);
-        // BGRA8, the layout DOAX3's display copy raw-copies into its BGRA8 buffer.
+        // RGBA8, the DOAX3 display image's channel order (image.info.pixel_format, RGBA sRGB):
+        // the adopt copy stays a raw same-class copy with no channel swap.
         doax3_fsr_image.Create(vk::ImageCreateInfo{
             .imageType = vk::ImageType::e2D,
-            .format = vk::Format::eB8G8R8A8Unorm,
+            .format = vk::Format::eR8G8B8A8Unorm,
             .extent = {ow, oh, 1},
             .mipLevels = 1,
             .arrayLayers = 1,
@@ -439,9 +440,10 @@ vk::Image TemporalUpscaler::UpscaleDoax3Scene(VideoCore::ImageId color, vk::Imag
     const auto& depth_info = texture_cache.GetImage(camera_motion.Depth());
     // The scene's SRGB bytes are read as UNORM, so FSR reconstructs the display-referred
     // values DLSS sees (its copy is bitwise) instead of linearizing them and never re-encoding.
+    // The output is RGBA8 like the scene and the display image; only DLSS needs BGRA.
     if (!RecordFsr3(cmd, color_image, vk::Format::eR8G8B8A8Unorm, color_info.usage_flags,
                     depth_image, depth_info.info.pixel_format, depth_info.usage_flags, motion,
-                    w, h, ow, oh, vk::Image(doax3_fsr_image), vk::Format::eB8G8R8A8Unorm,
+                    w, h, ow, oh, vk::Image(doax3_fsr_image), vk::Format::eR8G8B8A8Unorm,
                     vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
                         vk::ImageUsageFlagBits::eTransferSrc,
                     false, false, reset || this->reset, frame_ms)) {
