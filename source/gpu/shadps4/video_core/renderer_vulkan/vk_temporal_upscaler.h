@@ -71,6 +71,12 @@ public:
     void BeginDoax3Copy(VAddr display_address);
     void AdoptDoax3Scene(VideoCore::ImageId color, VideoCore::ImageId depth,
                         vk::Image source, u32 width, u32 height);
+    /// port: FSR 3.1 reconstructs DOAX3's reduced SRGB scene from `color`/`depth` and the
+    /// already recorded `motion` into a full-size BGRA8 image the display copy accepts.
+    /// Null when FSR is not selected or its dispatch failed (the caller keeps native output).
+    vk::Image UpscaleDoax3Scene(VideoCore::ImageId color, vk::Image color_image,
+                                vk::Image depth_image, vk::Image motion, u32 w, u32 h,
+                                u32 ow, u32 oh, bool reset);
     bool RasterScaling() const;
     /// port: LOD bias for scene materials, log2(render / output) while a reduced scene is
     /// upscaled (0 at native size, for TAA and without an upscaler).
@@ -181,6 +187,13 @@ private:
     /// Records FSR 4 into output_image; on a permanent failure FSR 3 takes over.
     bool RecordFsr4(vk::CommandBuffer cmdbuf, Fsr4Upscaler::Image color, Fsr4Upscaler::Image depth,
                     u32 w, u32 h, u32 ow, u32 oh, float frame_ms);
+    /// Records the portable FSR 3.1 dispatch shared by the generic path and DOAX3.
+    bool RecordFsr3(vk::CommandBuffer cmdbuf, vk::Image color, vk::Format color_format,
+                    vk::ImageUsageFlags color_usage, vk::Image depth, vk::Format depth_format,
+                    vk::ImageUsageFlags depth_usage, vk::Image motion, u32 w, u32 h, u32 ow,
+                    u32 oh, vk::Image output, vk::Format output_format,
+                    vk::ImageUsageFlags output_usage, bool hdr, bool reactive,
+                    bool reset_frame, float frame_ms);
     void RecordTaa(vk::CommandBuffer cmdbuf, vk::ImageView color, vk::ImageView depth);
     /// Sharpness above 1 for FSR 3/4 (their RCAS stops at 1): one more RCAS pass over the target
     /// (output_image, or the 8-bit UI image with ldr) in General layout after the upscaler.
@@ -263,6 +276,13 @@ private:
     VideoCore::UniqueImage output_image;
     vk::UniqueImageView motion_view;
     vk::UniqueImageView output_view;
+    /// DOAX3: FSR 3.1's BGRA8 output, what its display copy consumes (created on demand).
+    VideoCore::UniqueImage doax3_fsr_image;
+    u32 doax3_fsr_width = 0, doax3_fsr_height = 0;
+    /// DOAX3 has no OnFrameStart: these detect user changes (retry FSR, reset history) and
+    /// keep the failure log to one line per failure streak.
+    int doax3_applied_upscaler = -1, doax3_applied_preset = -1, doax3_applied_output = -1;
+    bool doax3_fsr_noted = false;
     VideoCore::UniqueImage opaque_image;   ///< scene color before the blended draws
     VideoCore::UniqueImage reactive_image; ///< R8 reactive mask
     vk::UniqueImageView opaque_view;

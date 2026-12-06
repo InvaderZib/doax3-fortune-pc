@@ -93,9 +93,10 @@ void Doax3Neural::Record(VideoCore::ImageId color_id, TemporalUpscaler &upscaler
   const auto &settings = PortSettings::Get();
   const bool neural_on = settings.neural;
   const bool dlss_on = settings.upscaler == PortSettings::UpscalerDlss && settings.dlss_supported;
+  const bool fsr_on = settings.upscaler == PortSettings::UpscalerFsr3;
   const int output = std::clamp(settings.output_res.load(), 0, PortSettings::OutputCount - 1);
   const u32 ow = PortSettings::OutputWidths[output], oh = PortSettings::OutputHeights[output];
-  if (!neural_on && !dlss_on && ow == 1920 && oh == 1080 && !guides_only) return;
+  if (!neural_on && !dlss_on && !fsr_on && ow == 1920 && oh == 1080 && !guides_only) return;
   const auto size = scenes.Reduced() ? scenes.Size() : SceneResolution::Size{};
   const u32 w = size.width, h = size.height;
   if (color.info.size.width != 1920 || color.info.size.height != 1080 ||
@@ -273,7 +274,16 @@ void Doax3Neural::Record(VideoCore::ImageId color_id, TemporalUpscaler &upscaler
         options);
     PortSettings::Get().neural_problem = evaluated ? "Active" : "NR evaluation failed; scene preserved";
   }
+  if (evaluated && fsr_on) {
+    // FSR 3.1 samples the NR result as its color input.
+    const vk::MemoryBarrier2 nr_read{.srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                                     .srcAccessMask = vk::AccessFlagBits2::eShaderWrite,
+                                     .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                                     .dstAccessMask = vk::AccessFlagBits2::eMemoryRead};
+    cmd.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &nr_read});
+  }
   vk::Image adopted{};
+  const char* upscaled = "native";
   if (dlss_ready) {
     const auto allocate_color = [&](VideoCore::UniqueImage& image, vk::UniqueImageView& view, u32 iw, u32 ih) {
       if (view) return;
@@ -318,23 +328,38 @@ void Doax3Neural::Record(VideoCore::ImageId color_id, TemporalUpscaler &upscaler
       .output = {dlss_output, *dlss_output_view, vk::Format::eB8G8R8A8Unorm, vk::ImageAspectFlagBits::eColor, ow, oh},
       .jitter_x = upscaler.Jitter()[0], .jitter_y = upscaler.Jitter()[1],
       .reset = frames == 0 || camera.HistoryReset(), .frame_ms = 1000.f / 30.f, .sharpness = 0});
-    if (ok) adopted = dlss_output;
+    if (ok) {
+      adopted = dlss_output;
+      upscaled = "DLSS";
+    }
+  } else if (fsr_on) {
+    adopted = upscaler.UpscaleDoax3Scene(color_id, color_image, depth_image, motion,
+                                         w, h, ow, oh,
+                                         frames == 0 || camera.HistoryReset());
+    if (adopted) {
+      upscaled = "FSR";
+    } else if (w == ow && h == oh && (ow != 1920 || oh != 1080)) {
+      // The next frame renders native; keep this one from going black at a 1:1 output size.
+      adopted = color_image;
+    }
   } else if (w == ow && h == oh && (ow != 1920 || oh != 1080)) {
     adopted = color_image;
   }
   if (dump) {
-    Dump(instance, scheduler, cmd, color.backing->image,
+    // The FSR path may have finished and reset `cmd`; record the post-upscale dump fresh.
+    Dump(instance, scheduler, scheduler.CommandBuffer(), color.backing->image,
          vk::ImageAspectFlagBits::eColor, w, h, dump_index, "after_rgba8");
     ++dump_index;
   }
   if (++frames == 1 || frames % 300 == 0)
     std::printf(
-        "DOAX3 NR: %llu guided native frames, %llu neural evaluations, %s\n",
+        "DOAX3 NR: %llu guided frames, %llu neural evaluations, %s, upscale %s\n",
         static_cast<unsigned long long>(frames),
         static_cast<unsigned long long>(dlss ? dlss->NeuralFrames() : 0),
         guides_only ? "guide validation only"
-        : evaluated ? "evaluated"
-                    : "native fallback");
+                    : evaluated ? "NR evaluated"
+                                : neural_on ? "NR unavailable" : "NR off",
+        upscaled);
   if (adopted) upscaler.AdoptDoax3Scene(color_id, camera.Depth(), adopted, ow, oh);
   if (!proxy) scheduler.DeferPriorityOperation([device, depth_view, color_view] {
     device.destroyImageView(depth_view);

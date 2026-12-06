@@ -278,15 +278,24 @@ void ImageTab() {
     namespace G = PortGraphics;
     auto& s = PortSettings::Get();
     if (s.doax3_scene) {
-        ImGui::SeparatorText("DLSS / DLAA");
+        ImGui::SeparatorText("Upscaling");
         if (BeginRows("##doax_dlss")) {
             static const char* const outputs[] = {"1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
             ChoiceRow("Output resolution", s.output_res, outputs, nullptr, 4,
                       "Scene reconstruction and game interface resolution, independent of window size.");
-            static const char* const providers[] = {"Native", "NVIDIA DLSS / DLAA"};
-            static const int provider_values[] = {PortSettings::UpscalerOff, PortSettings::UpscalerDlss};
-            ChoiceRow("Anti-aliasing / upscale", s.upscaler, providers, provider_values, 2,
-                      "DLAA processes the scene at native resolution. DLSS quality modes reconstruct a larger output.");
+            static const char* const providers[] = {"Native", "AMD FSR 3.1", "NVIDIA DLSS / DLAA"};
+            static const int provider_values[] = {PortSettings::UpscalerOff, PortSettings::UpscalerFsr3,
+                                                  PortSettings::UpscalerDlss};
+            ChoiceRow("Anti-aliasing / upscale", s.upscaler, providers, provider_values, 3,
+                      "FSR 3.1 reconstructs from a smaller scene on any GPU. DLAA processes the scene at "
+                      "native resolution. DLSS quality modes reconstruct a larger output on NVIDIA RTX.");
+            ImGui::BeginDisabled(s.upscaler != PortSettings::UpscalerFsr3);
+            static const char* const fsr_qualities[] = {"Native AA", "Quality", "Balanced", "Performance",
+                                                        "Ultra Performance"};
+            ChoiceRow("FSR quality", s.preset, fsr_qualities, nullptr, 5,
+                      "Native AA keeps the scene at output resolution. Other modes render it smaller and "
+                      "reconstruct the full-size frame. No reactive mask: transparent effects and hair may ghost.");
+            ImGui::EndDisabled();
             ImGui::BeginDisabled(s.upscaler != PortSettings::UpscalerDlss);
             static const char* const qualities[] = {"DLAA (native AA)", "Quality", "Balanced", "Performance", "Ultra Performance"};
             ChoiceRow("DLSS quality", s.preset, qualities, nullptr, 5);
@@ -295,7 +304,8 @@ void ImageTab() {
             ChoiceRow("DLSS model preset", s.dlss_model, models, model_values, 5,
                       "Hints supported by the build's NVIDIA SDK. The runtime and driver choose the effective model; Driver default is recommended.");
             ImGui::EndDisabled();
-            if (!s.dlss_supported) InfoRow("DLSS availability", s.dlss_problem.load() ? s.dlss_problem.load() : "Initializing");
+            if (s.upscaler == PortSettings::UpscalerDlss && !s.dlss_supported)
+                InfoRow("DLSS availability", s.dlss_problem.load() ? s.dlss_problem.load() : "Initializing");
             ImGui::EndTable();
         }
         ImGui::SeparatorText("Neural Rendering");

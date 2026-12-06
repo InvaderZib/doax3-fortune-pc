@@ -285,7 +285,7 @@ void TemporalUpscaler::BeginDoax3Scene() {
             auto& s = PortSettings::Get();
             if (fields >= 1 && quality >= 0 && quality < 5) s.preset = quality;
             if (fields >= 2 && output >= 0 && output < PortSettings::OutputCount) s.output_res = output;
-            if (fields >= 3 && (provider == 0 || provider == 5)) s.upscaler = provider;
+            if (fields >= 3 && (provider == 0 || provider == 1 || provider == 5)) s.upscaler = provider;
             if (fields >= 4 && (model == 0 || (model >= 10 && model <= 13))) s.dlss_model = model;
             if (fields >= 5 && nr >= 0 && nr <= 1) s.neural = nr != 0;
             if (fields >= 6 && nr_model >= 0 && nr_model <= 3) s.nr_preset = nr_model;
@@ -298,8 +298,25 @@ void TemporalUpscaler::BeginDoax3Scene() {
     const int output = std::clamp(settings.output_res.load(), 0, PortSettings::OutputCount - 1);
     target_width = PortSettings::OutputWidths[output];
     target_height = PortSettings::OutputHeights[output];
+    // The DOAX3 path never calls OnFrameStart: retry FSR after a failure and drop history when
+    // the user changes provider, preset or output (a switch to or from Native included).
+    if (doax3_applied_upscaler != settings.upscaler.load() ||
+        doax3_applied_preset != settings.preset.load() ||
+        doax3_applied_output != output) {
+        doax3_applied_upscaler = settings.upscaler.load();
+        doax3_applied_preset = settings.preset.load();
+        doax3_applied_output = output;
+        failed = false;
+        doax3_fsr_noted = false;
+        reset = true;
+        jitter_index = 0;
+        camera_motion.InvalidateHistory();
+    }
     const bool dlss = settings.upscaler == PortSettings::UpscalerDlss && settings.dlss_supported;
-    const int preset = dlss ? settings.preset.load() : 0;
+    // FSR 3.1 reconstructs the reduced scene too; a failed or unusable dispatch stays native.
+    const bool fsr = enabled && !failed && settings.upscaler == PortSettings::UpscalerFsr3;
+    const bool reconstruct = fsr || dlss;
+    const int preset = reconstruct ? settings.preset.load() : 0;
     if (scene_targets.SetSize(SceneResolution::ForPreset(preset, {target_width, target_height}))) {
         camera_motion.InvalidateHistory();
     }
@@ -308,9 +325,9 @@ void TemporalUpscaler::BeginDoax3Scene() {
     PortSettings::Get().active_render_width = render_width;
     PortSettings::Get().active_render_height = render_height;
     done_this_frame = ui_phase = display_redirect = false;
-    jitter = dlss ? std::array<float, 2>{Halton(++jitter_index % 32 + 1, 2) - .5f,
-                                        Halton(jitter_index % 32 + 1, 3) - .5f}
-                  : std::array<float, 2>{};
+    jitter = reconstruct ? std::array<float, 2>{Halton(++jitter_index % 32 + 1, 2) - .5f,
+                                               Halton(jitter_index % 32 + 1, 3) - .5f}
+                         : std::array<float, 2>{};
     camera_motion.SetJitter(jitter);
 }
 
@@ -359,6 +376,84 @@ void TemporalUpscaler::AdoptDoax3Scene(VideoCore::ImageId color, VideoCore::Imag
     ui_color = color;
     ui_depth = depth;
     ui_phase = done_this_frame = true;
+}
+
+vk::Image TemporalUpscaler::UpscaleDoax3Scene(VideoCore::ImageId color, vk::Image color_image,
+                                              vk::Image depth_image, vk::Image motion, u32 w,
+                                              u32 h, u32 ow, u32 oh, bool reset) {
+    if (!enabled || PortSettings::Get().upscaler != PortSettings::UpscalerFsr3 || failed) return {};
+    const auto note_failure = [this](const char* what) {
+        failed = true;
+        if (!doax3_fsr_noted) {
+            doax3_fsr_noted = true;
+            std::printf("DOAX3 FSR: %s; native rendering\n", what);
+        }
+    };
+    const auto& color_info = texture_cache.GetImage(color);
+    if (!EnsureResources(w, h, ow, oh, false)) {
+        note_failure("context unavailable");
+        return {};
+    }
+    const auto device = instance.GetDevice();
+    const auto allocator = instance.GetAllocator();
+    bool fresh = false;
+    if (!doax3_fsr_image || doax3_fsr_width != ow || doax3_fsr_height != oh) {
+        scheduler.Finish();
+        doax3_fsr_image = VideoCore::UniqueImage(device, allocator);
+        // BGRA8, the layout DOAX3's display copy raw-copies into its BGRA8 buffer.
+        doax3_fsr_image.Create(vk::ImageCreateInfo{
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eB8G8R8A8Unorm,
+            .extent = {ow, oh, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                     vk::ImageUsageFlagBits::eTransferSrc,
+            .initialLayout = vk::ImageLayout::eUndefined,
+        });
+        doax3_fsr_width = ow;
+        doax3_fsr_height = oh;
+        fresh = true;
+    }
+    const auto cmd = scheduler.CommandBuffer();
+    const auto all = vk::PipelineStageFlagBits2::eAllCommands;
+    const vk::ImageMemoryBarrier2 output_ready{
+        .srcStageMask = all,
+        .srcAccessMask = fresh ? vk::AccessFlags2{} :
+                                 vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+        .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+        .dstAccessMask = vk::AccessFlagBits2::eShaderWrite,
+        .oldLayout = fresh ? vk::ImageLayout::eUndefined : vk::ImageLayout::eGeneral,
+        .newLayout = vk::ImageLayout::eGeneral,
+        .image = vk::Image(doax3_fsr_image),
+        .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
+    cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &output_ready});
+
+    const auto now = std::chrono::steady_clock::now();
+    float frame_ms = std::chrono::duration<float, std::milli>(now - last_frame).count();
+    if (frame_ms <= 0.0f || frame_ms > 200.0f) frame_ms = 1000.f / 30.f;
+    last_frame = now;
+
+    const auto& depth_info = texture_cache.GetImage(camera_motion.Depth());
+    // The scene's SRGB bytes are read as UNORM, so FSR reconstructs the display-referred
+    // values DLSS sees (its copy is bitwise) instead of linearizing them and never re-encoding.
+    if (!RecordFsr3(cmd, color_image, vk::Format::eR8G8B8A8Unorm, color_info.usage_flags,
+                    depth_image, depth_info.info.pixel_format, depth_info.usage_flags, motion,
+                    w, h, ow, oh, vk::Image(doax3_fsr_image), vk::Format::eB8G8R8A8Unorm,
+                    vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                        vk::ImageUsageFlagBits::eTransferSrc,
+                    false, false, reset || this->reset, frame_ms)) {
+        note_failure("dispatch failed");
+        return {};
+    }
+    const vk::MemoryBarrier2 to_copy{.srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                                     .srcAccessMask = vk::AccessFlagBits2::eShaderWrite,
+                                     .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                                     .dstAccessMask = vk::AccessFlagBits2::eTransferRead};
+    cmd.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_copy});
+    return vk::Image(doax3_fsr_image);
 }
 
 bool TemporalUpscaler::OnFrameStart() {
@@ -1192,73 +1287,13 @@ void TemporalUpscaler::Run() {
             {input_depth, input_depth_view, depth_format, vk::ImageAspectFlagBits::eDepth, w, h}, w, h,
             ow, oh, frame_ms, true);
     } else {
-        FfxVkPortableUpscaleDispatchInfo info{};
-        info.structSize = sizeof(info);
-        info.commandBuffer = cmdbuf;
-        info.color = Describe(input_color, color.info.pixel_format, w, h,
-                              color.usage_flags, vk::ImageAspectFlagBits::eColor,
-                              FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-        info.depth = Describe(input_depth, depth_format, w, h, depth.usage_flags,
-                              vk::ImageAspectFlagBits::eDepth,
-                              FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-        info.motionVectors = Describe(vk::Image(motion_image), vk::Format::eR16G16Sfloat, w, h,
-                                      vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
-                                      vk::ImageAspectFlagBits::eColor,
-                                      FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-        info.output = Describe(vk::Image(output_image), vk::Format::eR16G16B16A16Sfloat, ow, oh,
-                               vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
-                                   vk::ImageUsageFlagBits::eTransferSrc,
-                               vk::ImageAspectFlagBits::eColor,
-                               FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS);
-        // Optional inputs, absent: a described but null image.
-        info.exposure.structSize = sizeof(info.exposure);
-        info.reactiveMask.structSize = sizeof(info.reactiveMask);
-        if (has_reactive) {
-            info.reactiveMask = Describe(vk::Image(reactive_image), vk::Format::eR8Unorm, w, h,
-                                         vk::ImageUsageFlagBits::eStorage |
-                                             vk::ImageUsageFlagBits::eSampled,
-                                         vk::ImageAspectFlagBits::eColor,
-                                         FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-        }
-        info.transparencyAndCompositionMask.structSize = sizeof(info.transparencyAndCompositionMask);
-        // Toggle 1 << 26 (tests): the opposite sign convention for FSR.
-        const float sign = PortToggle::Disabled(1u << 26) ? -1.0f : 1.0f;
-        info.jitterOffset = {sign * jitter[0], sign * jitter[1]};
-        info.motionVectorScale = {1.0f, 1.0f};
-        info.renderSize = {w, h};
-        info.outputSize = {ow, oh};
-        info.frameTimeMilliseconds = frame_ms;
-        info.preExposure = 1.0f;
-        info.cameraNear = camera_motion.Near();
-        info.cameraFar = 3000.0f;
-        info.cameraVerticalFovRadians = camera_motion.VerticalFov();
-        info.viewSpaceToMeters = 1.0f;
-        // RCAS strength 0..1 (menu, THEORDER_FSR_SHARPNESS); jitter at 1:1 softens the image slightly.
-        // AMD's RCAS ends at 1; ExtraSharpen adds the rest of the menu's 0..2.
-        info.sharpness = std::min(PortSettings::Get().sharpness.load(), 1.0f);
-        info.enableSharpening = PortSettings::Get().sharpen ? VK_TRUE : VK_FALSE;
-        info.reset = reset ? VK_TRUE : VK_FALSE;
-        info.frameId = frame_id++;
-    
-        FfxVkPortableUpscaleCreateInfo create_info{};
-        create_info.structSize = sizeof(create_info);
-        create_info.flags = FFX_VK_PORTABLE_CONTEXT_HDR_COLOR_INPUT | FFX_VK_PORTABLE_CONTEXT_AUTO_EXPOSURE;
-        create_info.maxRenderSize = {w, h};
-        create_info.maxOutputSize = {ow, oh};
-        if (const u64 issues = ffxVkPortableValidateUpscaleDispatchInfo(&create_info, &info)) {
-            static bool printed = false;
-            if (!printed) {
-                printed = true;
-                PrintIssues("dispatch", issues);
-            }
-            failed = true;
-        } else if (ffxVkPortableUpscaleContextRecordDispatch(context, &info) !=
-                   FFX_VK_PORTABLE_OK) {
-            std::printf("Upscaler: FSR 3 dispatch failed\n");
-            failed = true;
-        } else {
-            dispatched = true;
-        }
+        dispatched = RecordFsr3(
+            cmdbuf, input_color, color.info.pixel_format, color.usage_flags, input_depth,
+            depth_format, depth.usage_flags, vk::Image(motion_image), w, h, ow, oh,
+            vk::Image(output_image), vk::Format::eR16G16B16A16Sfloat,
+            vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                vk::ImageUsageFlagBits::eTransferSrc,
+            true, has_reactive, reset, frame_ms);
     }
     if (dispatched) {
         reset = false;
@@ -2093,6 +2128,87 @@ bool TemporalUpscaler::RecordFsr4(vk::CommandBuffer cmdbuf, Fsr4Upscaler::Image 
         reset = true;
     }
     return ok;
+}
+
+bool TemporalUpscaler::RecordFsr3(vk::CommandBuffer cmdbuf, vk::Image color,
+                                  vk::Format color_format, vk::ImageUsageFlags color_usage,
+                                  vk::Image depth, vk::Format depth_format,
+                                  vk::ImageUsageFlags depth_usage, vk::Image motion, u32 w, u32 h,
+                                  u32 ow, u32 oh, vk::Image output, vk::Format output_format,
+                                  vk::ImageUsageFlags output_usage, bool hdr, bool reactive,
+                                  bool reset_frame, float frame_ms) {
+    const auto& settings = PortSettings::Get();
+    FfxVkPortableUpscaleDispatchInfo info{};
+    info.structSize = sizeof(info);
+    info.commandBuffer = cmdbuf;
+    info.color = Describe(color, color_format, w, h, color_usage,
+                          vk::ImageAspectFlagBits::eColor,
+                          FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    info.depth = Describe(depth, depth_format, w, h, depth_usage,
+                          vk::ImageAspectFlagBits::eDepth,
+                          FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    info.motionVectors = Describe(motion, vk::Format::eR16G16Sfloat, w, h,
+                                  vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
+                                  vk::ImageAspectFlagBits::eColor,
+                                  FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    info.output = Describe(output, output_format, ow, oh, output_usage,
+                           vk::ImageAspectFlagBits::eColor,
+                           FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS);
+    // Optional inputs, absent: a described but null image.
+    info.exposure.structSize = sizeof(info.exposure);
+    info.reactiveMask.structSize = sizeof(info.reactiveMask);
+    if (reactive) {
+        info.reactiveMask = Describe(vk::Image(reactive_image), vk::Format::eR8Unorm, w, h,
+                                     vk::ImageUsageFlagBits::eStorage |
+                                         vk::ImageUsageFlagBits::eSampled,
+                                     vk::ImageAspectFlagBits::eColor,
+                                     FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    }
+    info.transparencyAndCompositionMask.structSize = sizeof(info.transparencyAndCompositionMask);
+    // Toggle 1 << 26 (tests): the opposite sign convention for FSR.
+    const float sign = PortToggle::Disabled(1u << 26) ? -1.0f : 1.0f;
+    info.jitterOffset = {sign * jitter[0], sign * jitter[1]};
+    info.motionVectorScale = {1.0f, 1.0f};
+    info.renderSize = {w, h};
+    info.outputSize = {ow, oh};
+    info.frameTimeMilliseconds = frame_ms;
+    info.preExposure = 1.0f;
+    info.cameraNear = camera_motion.Near();
+    info.cameraFar = 3000.0f;
+    info.cameraVerticalFovRadians = camera_motion.VerticalFov();
+    info.viewSpaceToMeters = 1.0f;
+    // RCAS strength 0..1 (menu, THEORDER_FSR_SHARPNESS); jitter at 1:1 softens the image slightly.
+    // AMD's RCAS ends at 1; ExtraSharpen adds the rest of the menu's 0..2.
+    info.sharpness = std::min(settings.sharpness.load(), 1.0f);
+    info.enableSharpening = settings.sharpen ? VK_TRUE : VK_FALSE;
+    info.reset = reset_frame ? VK_TRUE : VK_FALSE;
+    info.frameId = frame_id++;
+
+    FfxVkPortableUpscaleCreateInfo create_info{};
+    create_info.structSize = sizeof(create_info);
+    create_info.flags = hdr ? FFX_VK_PORTABLE_CONTEXT_HDR_COLOR_INPUT |
+                                  FFX_VK_PORTABLE_CONTEXT_AUTO_EXPOSURE
+                            : 0;
+    create_info.maxRenderSize = {w, h};
+    create_info.maxOutputSize = {ow, oh};
+    if (const u64 issues = ffxVkPortableValidateUpscaleDispatchInfo(&create_info, &info)) {
+        static bool printed = false;
+        if (!printed) {
+            printed = true;
+            PrintIssues("dispatch", issues);
+        }
+        failed = true;
+        return false;
+    }
+    if (!context || ffxVkPortableUpscaleContextRecordDispatch(context, &info) !=
+                        FFX_VK_PORTABLE_OK) {
+        std::printf("Upscaler: FSR 3 dispatch failed\n");
+        failed = true;
+        return false;
+    }
+    reset = false;
+    dispatched_last_frame = true;
+    return true;
 }
 
 bool TemporalUpscaler::UseDlss() const {
