@@ -55,8 +55,8 @@ def main():
     parser.add_argument('--game-dir', type=Path)
     parser.add_argument('--modules-dir', type=Path)
     parser.add_argument('--data-dir', type=Path)
-    parser.add_argument('--fps', choices=('30', '60', '0'), default='30',
-                        help='presentation cap: 30 (default), 60, or 0 for uncapped')
+    parser.add_argument('--fps', choices=('30', '60', '0'), default='60',
+                        help='presentation cap: 60 (default), 30, or 0 for uncapped')
     parser.add_argument('--flip-rate', choices=('0', '1'), default=None,
                         help='override the guest vblank flip rate; 60/uncapped defaults to 0')
     parser.add_argument('--audio-driver', default=None,
@@ -149,7 +149,7 @@ def main():
         config = user / 'graphics.ini'
         if not config.exists():
             config.write_text('upscaler=off\nobject_motion=0\njitter=0\nasync_shaders=1\n'
-                              'display_mode=borderless\nvsync=1\nfps_limit=30\nengine_fps=60\n'
+                              'display_mode=borderless\nvsync=1\nfps_limit=60\nengine_fps=60\n'
                               'output_res=1920x1080\nframes_queued=1\n')
         if args.prepare_only:
             print(f'Prepared native {NAME}: {linked}')
@@ -166,12 +166,12 @@ def main():
         command = [str(exe), str(linked), '--content-profile', str(APP / 'share/content.bin'),
                    '--patches', str(APP / 'share/patches.bin'), '--app0', str(game),
                    '--user', str(user), '--timeout', str(args.timeout)]
-        print(f'{NAME} native Linux — 30 FPS cap. Logs: {logs}', flush=True)
+        print(f'{NAME} native Linux — {args.fps} FPS cap. Logs: {logs}', flush=True)
         with (logs / 'stdout.log').open('wb') as stdout, (logs / 'stderr.log').open('wb') as stderr:
             result = subprocess.call(command, env=env, cwd=APP, stdout=stdout, stderr=stderr)
         (logs / 'result.json').write_text(json.dumps({'exit_code': result, 'command': command,
             'runtime_sha256': sha256(exe), 'linked_sha256': sha256(linked), 'neural': False,
-            'frame_generation': False, 'fps_limit': 30, 'timeout': args.timeout}, indent=2))
+            'frame_generation': False, 'fps_limit': int(args.fps), 'timeout': args.timeout}, indent=2))
         if result:
             error_dialog(f'{NAME} stopped with code {result}. Logs: {logs}')
         return result

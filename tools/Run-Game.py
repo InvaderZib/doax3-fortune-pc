@@ -28,8 +28,8 @@ def main():
     parser.add_argument('--neural', choices=('0', '1'), default=None, help='override saved NR enable state')
     parser.add_argument('--prefer-neural', action='store_true', help='enable NR on first setup, then respect saved choices')
     parser.add_argument('--nr-strength', type=float, default=None, help='override saved NR strength (0..1)')
-    parser.add_argument('--fps', choices=('30', '60', '0'), default='30',
-                        help='presentation cap: 30 (default), 60, or 0 for uncapped')
+    parser.add_argument('--fps', choices=('30', '60', '0'), default='60',
+                        help='presentation cap: 60 (default), 30, or 0 for uncapped')
     parser.add_argument('--flip-rate', choices=('0', '1'), default=None,
                         help='override the guest vblank flip rate; 60/uncapped defaults to 0')
     parser.add_argument('--timeout', type=int, default=0)

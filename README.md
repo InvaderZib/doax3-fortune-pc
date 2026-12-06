@@ -80,10 +80,11 @@ The paths are remembered in ignored local.json. Subsequent starts only need:
 .\Launch-DOAX3-Fortune.cmd
 ```
 
-For a 60 FPS presentation, append `--fps 60`. The launcher then follows the
-game's own every-vblank flip request instead of forcing every other vblank;
-`--fps 0` removes the presentation cap. Game speed at 60 FPS is still a
-user-test item, so 30 FPS remains the default.
+The launcher defaults to the game's native 60 FPS presentation and follows the
+game's own every-vblank flip request; `--fps 30` forces every other vblank for a
+half-rate presentation, and `--fps 0` removes the presentation cap. 60 FPS is the
+default because the port's frame coupling matches the game's native 60 Hz step;
+on-device speed remains a validation item.
 
 For a fresh machine, see the [clean-checkout checklist](docs/portability.md).
 PKGs need separate extraction; the compiler, Vulkan driver and three system
@@ -93,7 +94,8 @@ existing save/cache is needed.
 Use **Launch-DOAX3-Fortune-NR.cmd** only after completing the optional
 [neural-rendering setup](docs/neural-rendering.md). Both launchers use this
 repository's user/ saves and persistent cache. Defaults are native 1920×1080,
-async shaders, 30 FPS and normal 60 Hz guest vblank; `--fps 60` is available.
+async shaders, 60 FPS and normal 60 Hz guest vblank; `--fps 30` selects the
+half-rate presentation.
 **No frame generation or frame-time interpolation.** Open **Insert / R3+L2** for live DLSS/NR, sharpening and
 output resolution controls, saved in **user/graphics.ini**.
 [Graphics menu and adapter update instructions](docs/graphics-menu.md).
@@ -146,7 +148,9 @@ exhaustive outfits/maps/Photo Paradise and broader activity testing. Audio was
 verified on the title, main menu and island scenes (effects, voices, streamed
 ATRAC9 music) on the test device; not every voice and effect path has been
 checked. Motion input is built but not yet verified on motion-capable hardware.
-Game speed at a 60 FPS presentation is unverified, so the launcher keeps 30 FPS.
+The launcher defaults to the game's native 60 FPS presentation: the port's frame
+coupling matches the game's native 60 Hz step. On-device speed remains a
+validation item.
 Native Linux / Steam Deck packages and a graphical installer are described in
 [Steam Deck setup](docs/steamdeck.md). Actual Deck gameplay remains unverified.
 

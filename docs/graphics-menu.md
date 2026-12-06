@@ -9,8 +9,8 @@ Both shortcuts respect saved choices. The NR shortcut enables NR on first setup
 when no preference exists. Explicit `--neural 0/1` and `--nr-strength 0.65`
 override the saved choice for one launch.
 
-Defaults are native **1920 x 1080 at 30 FPS**, background shader compilation and
-optional NVIDIA processing off. Append `--fps 60` for a 60 FPS presentation or
+Defaults are native **1920 x 1080 at 60 FPS**, background shader compilation and
+optional NVIDIA processing off. Append `--fps 30` for a half-rate presentation or
 `--fps 0` to remove the cap; `--flip-rate 0/1` overrides the vblank rate for
 diagnostics. There is **no frame generation or frame-time interpolation**.
 Guest vblank remains 60 Hz.

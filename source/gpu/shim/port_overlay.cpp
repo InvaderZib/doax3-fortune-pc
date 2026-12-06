@@ -386,7 +386,20 @@ void PerformanceTab() {
     ImGui::SeparatorText("Live");
     if (BeginRows("##live")) {
         if (s.doax3_scene) {
-            InfoRow("Frame rate", "30 FPS (native game timing)");
+            // THEORDER_FPS_LIMIT (launcher --fps) wins over the in-code pin; show what runs.
+            const char* fps_env = std::getenv("THEORDER_FPS_LIMIT");
+            const int fps = fps_env && fps_env[0] ? std::atoi(fps_env) : s.fps_limit.load();
+            char text[64];
+            if (fps == 0) {
+                std::snprintf(text, sizeof(text), "uncapped (vblank-limited)");
+            } else if (fps == 30) {
+                std::snprintf(text, sizeof(text), "30 FPS (half-rate; physics half speed)");
+            } else if (fps == 60) {
+                std::snprintf(text, sizeof(text), "60 FPS (native game timing)");
+            } else {
+                std::snprintf(text, sizeof(text), "%d FPS (presentation cap)", fps);
+            }
+            InfoRow("Frame rate", text);
         } else {
         static const char* const fps_labels[] = {"30", "60", "120", "240", "Unlimited"};
         ChoiceRow("Frame rate limit", s.fps_limit, fps_labels, G::FpsLimits.data(), int(G::FpsLimits.size()),

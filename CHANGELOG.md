@@ -12,6 +12,9 @@ Release updates:
 - [Native Windows candidate — 2026-12-02.5](https://github.com/negroISO/doax3-fortune-pc/releases/tag/windows-native-2026.12.02.5)
 - [Native Steam Deck candidate — 2026-12-02.5](https://github.com/negroISO/doax3-fortune-pc/releases/tag/steamdeck-native-2026.12.02.5)
 
+- **Presentation.** The Windows and native Linux launchers now default to the
+  game's native 60 FPS presentation; `--fps 30` selects the half-rate option.
+  30 FPS was half the game's native 60 Hz step.
 - **Audio.** NGS2 output-port volume changes are now ramped across the render
   grain instead of stepping from one sample to the next. This targets the click
   and hold-to-adjust crackle in [issue #7](https://github.com/negroISO/doax3-fortune-pc/issues/7).

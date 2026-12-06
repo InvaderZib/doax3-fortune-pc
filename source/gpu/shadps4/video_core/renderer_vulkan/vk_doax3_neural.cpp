@@ -72,7 +72,7 @@ Doax3Neural::Doax3Neural(const Instance &i, Scheduler &s, Runtime &r,
   PortSettings::Get().doax3_scene = enabled;
   if (enabled) {
     auto& settings = PortSettings::Get();
-    settings.fps_limit = 30;
+    settings.fps_limit = 60;
     settings.aspect = settings.startup_aspect = 1; // DOAX3 fills its native 16:9 frame.
     settings.engine_fps = settings.startup_engine_fps = 60;
     settings.applied_engine_fps = 60;

@@ -80,7 +80,7 @@ measurements. That is a build-host check, not a Steam Deck result. With `THEORDE
 also set, creating the file `<dir>/trigger` captures the next presented frame as `<dir>/frame_<n>.bmp`,
 which shows which scene a scripted run reached.
 
-The native target keeps the original 1920x1080 scene render and 30 FPS pacing.
+The native target keeps the original 1920x1080 scene render and 60 FPS pacing.
 The Deck's 1280x800 display does not automatically reduce guest rendering cost.
 Deck-specific performance, AMD rendering and controller behavior need device
 testing. User game/module files and saved games are not in the app archives.

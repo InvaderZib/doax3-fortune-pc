@@ -2,7 +2,7 @@ DOAX3 Scarlet — native Linux / Steam Deck candidate
 
 This is a Linux x86-64 application using Vulkan directly. It does not use Proton,
 Wine, frame generation or DLSS NR. Its native scene render remains 1920x1080 with
-a 30 FPS cap; that cap is a target, not a verified Steam Deck performance result.
+a 60 FPS cap; that cap is a target, not a verified Steam Deck performance result.
 
 ONE-TIME SETUP — no terminal commands or root password
 1. Switch to Steam Deck Desktop Mode and extract the complete archive.

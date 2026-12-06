@@ -3,7 +3,7 @@
 This is a Linux x86-64/Vulkan application for SteamOS, with the current async
 shader, opaque-draw/pool, profiler and lighting-clear fixes, the libSceNgs2/libSceAudiodec
 audio path and SDL3 controller motion. It uses native
-rendering at 1920×1080 with a 30 FPS cap. **No Proton, frame generation or NR.**
+rendering at 1920×1080 with a 60 FPS cap. **No Proton, frame generation or NR.**
 Steam Deck graphics, performance and controls still require testing on hardware.
 
 ## Minimal setup
@@ -32,10 +32,10 @@ This one-time Desktop setup follows SteamOS's normal non-Steam application
 workflow; later launches use Gaming Mode. See
 [Valve's Desktop FAQ](https://help.steampowered.com/en/faqs/view/671A-4453-E8D2-323C/).
 
-For a one-off 60 FPS presentation in Desktop Mode, run:
+For a half-rate 30 FPS presentation in Desktop Mode, run:
 
 ```bash
-DOAX3-Fortune/Launch-DOAX3.sh --fps 60
+DOAX3-Fortune/Launch-DOAX3.sh --fps 30
 ```
 
 The native package's SDL3 build uses the PulseAudio backend, which works with

@@ -86,7 +86,7 @@ libSceNgs2/libSceAudiodec implementation; the per-port routing behind the volume
 sliders was checked with a headless level run, not by ear; current main also
 honours looping waveform blocks for beach ambience, but that fix still needs a
 user retest from issue #7); controller motion on motion-capable
-hardware; game speed at a 60 FPS presentation; actual Steam Deck gameplay.
+hardware; game speed at the default 60 FPS presentation; actual Steam Deck gameplay.
 
 The screenshots in this repository are selected original captures from these
 tests. Full raw logs, private saves, linked guest images, dumps and caches are
