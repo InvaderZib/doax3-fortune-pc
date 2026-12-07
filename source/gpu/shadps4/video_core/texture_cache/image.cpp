@@ -166,7 +166,8 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
             flags |= vk::ImageCreateFlagBits::e2DViewCompatibleEXT;
         }
     }
-    if (info.props.is_block && instance.IsBlockTexelViewSupported()) {
+    // Valid usage forbids eBlockTexelViewCompatible on 3D images; only 2D/2D-array may carry it.
+    if (info.props.is_block && instance.IsBlockTexelViewSupported() && !info.props.is_volume) {
         flags |= vk::ImageCreateFlagBits::eBlockTexelViewCompatible;
     }
 
